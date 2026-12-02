@@ -17,7 +17,7 @@ import ROOT
 Z_MASS = 91.1876  # GeV
 Z_MASS_WINDOW = 10.0  # GeV on either side of Z_MASS
 
-
+# You could define the four_vector here and make the code more compact
 def four_vector(p, theta, phi, energy):
     momentum = ROOT.TVector3()
     momentum.SetMagThetaPhi(p, theta, phi)
@@ -32,8 +32,8 @@ def main():
 
     ROOT.gROOT.SetBatch(True)
     ROOT.gStyle.SetOptStat(0)
-    n_muons = ROOT.TH1F("nMuons", "Lepton multiplicities;Objects per event;Events", 16, -0.5, 15.5)
-    n_taus = ROOT.TH1F("nTauh", "", 16, -0.5, 15.5)
+    n_muons = ROOT.TH1F("nMuons", "Lepton multiplicities;Objects per event;Events", 6, -0.5, 5.5)
+    n_taus = ROOT.TH1F("nTauh", "", 6, -0.5, 5.5)
     z_mass = ROOT.TH1F("Z_Mass", "Best opposite-sign dimuon pair;m_{#mu#mu} [GeV];Events / 2 GeV (no cut)", 120, 0, 240)
     h_mass = ROOT.TH1F("H_VisibleMass", "Visible Higgs candidate after the Z mass cut;m_{#mu#tau_{h},vis} [GeV];Events / 2 GeV",
                       120, 0, 240)
@@ -48,8 +48,17 @@ def main():
             # 1. Read the parallel object vectors. Tau_* already contains hadronic taus.
             n_muons.Fill(row.nMuons)
             n_taus.Fill(row.nTaus)
-            muons = [four_vector(p, theta, phi, e)
-                     for p, theta, phi, e in zip(row.Muon_P, row.Muon_Theta, row.Muon_Phi, row.Muon_E)]
+
+            # Try to see what this does
+            #if row.nMuons<3 or row.nTaus<1:
+            #    continue
+
+            muons = []
+            for i in range(len(row.Muon_P)):
+               momentum = ROOT.TVector3()
+               momentum.SetMagThetaPhi(row.Muon_P[i], row.Muon_Theta[i], row.Muon_Phi[i])
+               muon = ROOT.TLorentzVector(momentum, row.Muon_E[i])
+               muons.append(muon)
 
             # 2. Keep the opposite-sign muon pair closest to the nominal Z mass.
             best_z_pair = None
@@ -72,8 +81,13 @@ def main():
 
             # 3. Pair a remaining muon with an opposite-sign hadronic tau.
             # If several pairs are possible, choose the largest scalar sum of momenta.
-            taus = [four_vector(p, theta, phi, e)
-                    for p, theta, phi, e in zip(row.Tau_P, row.Tau_Theta, row.Tau_Phi, row.Tau_E)]
+            taus = []
+            for i in range(len(row.Tau_P)):
+               momentum = ROOT.TVector3()
+               momentum.SetMagThetaPhi(row.Tau_P[i], row.Tau_Theta[i], row.Tau_Phi[i])
+               tau = ROOT.TLorentzVector(momentum, row.Tau_E[i])
+               taus.append(tau)
+            
             best_higgs = None
             best_higgs_momentum_sum = -1.0
             for i, muon in enumerate(muons):
