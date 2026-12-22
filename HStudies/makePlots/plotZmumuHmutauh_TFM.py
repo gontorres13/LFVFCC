@@ -23,6 +23,36 @@ def four_vector(p, theta, phi, energy):
     momentum.SetMagThetaPhi(p, theta, phi)
     return ROOT.TLorentzVector(momentum, energy)
 
+def collinear_mass(muon, tau, miss_px, miss_py):
+    """Compute the collinear mass of a muon-tau pair with missing transverse momentum.
+
+    miss_px and miss_py are the x and y components of the missing transverse momentum vector
+    which leads us to the neutrinos' momenta x-y componenets.
+    """
+    if muon is None or tau is None:
+        return 0.0
+
+    # Compute the visible momentum
+    visible = muon + tau
+    
+    #Creating the left side of the equation for the collinear mass
+    missing_pt = ROOT.TVector3(miss_px, miss_py, 0)
+    tau_pt = ROOT.TVector3(tau.Px(), tau.Py(), tau.Pz())
+    tau_axe = tau_pt.Unit()
+    nu_T = missing_pt.Dot(tau_axe)
+
+    if nu_T < 0:
+        return 0.0 
+
+    #tau visible factor
+    x_tau = tau.P() / (tau.P() + nu_T)
+
+    if x_tau <= 0 or x_tau > 1:
+        return 0.0
+
+    m_colinear = visible.M() / (x_tau ** 0.5)
+    return m_colinear
+    
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -32,11 +62,15 @@ def main():
 
     ROOT.gROOT.SetBatch(True)
     ROOT.gStyle.SetOptStat(0)
-    n_muons = ROOT.TH1F("nMuons", "Lepton multiplicities;Objects per event;Events", 6, -0.5, 5.5)
+    n_muons = ROOT.TH1F("nMuons", "Lepton multiplicities (tau & muon);Objects per event;Events", 6, -0.5, 5.5)
     n_taus = ROOT.TH1F("nTauh", "", 6, -0.5, 5.5)
-    z_mass = ROOT.TH1F("Z_Mass", "Best opposite-sign dimuon pair;m_{#mu#mu} [GeV];Events / 2 GeV (no cut)", 120, 0, 240)
-    h_mass = ROOT.TH1F("H_VisibleMass", "Visible Higgs candidate after the Z mass cut;m_{#mu#tau_{h},vis} [GeV];Events / 2 GeV",
-                      120, 0, 240)
+    z_mass = ROOT.TH1F("Z_Mass", "Best opposite-sign dimuon pair;m_{#mu#mu} [GeV];Events / GeV (no cut)", 240, 0, 240)
+    h_mass = ROOT.TH1F("H_VisibleMass", "Visible Higgs candidate after the Z mass cut;m_{#mu#tau_{h},vis} [GeV];Events / GeV",
+                      240, 0, 240)
+    h_collinear_mass = ROOT.TH1F("H_CollinearMass", "Collinear Higgs candidate after the Z mass cut;m_{#mu#tau_{h},collinear} [GeV];Events / GeV",
+                      240, 0, 240)
+    h_collinearGen_mass = ROOT.TH1F("H_CollinearGenMass", "Collinear Higgs candidate after the Z mass cut;m_{#mu#tau_{h},collinear} [GeV];Events / GeV",
+                      240, 0, 240)
 
     in_z_window = 0
     with ROOT.TFile.Open(str(args.inputfile)) as source:
@@ -48,10 +82,11 @@ def main():
             # 1. Read the parallel object vectors. Tau_* already contains hadronic taus.
             n_muons.Fill(row.nMuons)
             n_taus.Fill(row.nTaus)
+            h_collinearGen_mass.Fill(row.GenH_CollinearMass)
 
             # Try to see what this does
             #if row.nMuons<3 or row.nTaus<1:
-            #    continue
+                #continue
 
             muons = []
             for i in range(len(row.Muon_P)):
@@ -89,6 +124,8 @@ def main():
                taus.append(tau)
             
             best_higgs = None
+            best_muon = None
+            best_tau = None
             best_higgs_momentum_sum = -1.0
             for i, muon in enumerate(muons):
                 if i in best_z_pair:
@@ -99,9 +136,20 @@ def main():
                     momentum_sum = muon.P() + tau.P()
                     if momentum_sum > best_higgs_momentum_sum:
                         best_higgs = muon + tau
+                        best_muon = muon
+                        best_tau = tau
                         best_higgs_momentum_sum = momentum_sum
             if best_higgs is not None:
                 h_mass.Fill(best_higgs.M())
+
+                neutrino_px = row.NeutrinoSum_Px
+                neutrino_py = row.NeutrinoSum_Py
+                h_coll_mass = collinear_mass(best_muon, best_tau, neutrino_px, neutrino_py)
+                
+                #Avoiding a great peak at zero in the collinear mass histogram
+                if h_coll_mass > 0:
+                    h_collinear_mass.Fill(h_coll_mass)
+
 
     args.plot_dir.mkdir(parents=True, exist_ok=True)
     canvas = ROOT.TCanvas("ZmumuHmutauh", "Z to mumu, H to mutauh", 900, 650)
@@ -117,14 +165,15 @@ def main():
     legend.AddEntry(n_muons, "Muons", "l")
     legend.AddEntry(n_taus, "Hadronic taus", "l")
     legend.Draw()
-    canvas.SaveAs(str(args.plot_dir / "Lepton_Multiplicities.png"))
+    canvas.SaveAs(str(args.plot_dir / "Lepton_Multiplicities(tau & muon).png"))
 
-    for hist in (z_mass, h_mass):
-        canvas.Clear()
-        hist.SetLineColor(ROOT.kBlue + 1)
-        hist.SetLineWidth(3)
-        hist.Draw("HIST")
-        canvas.SaveAs(str(args.plot_dir / f"{hist.GetName()}.png"))
+    root_path = args.plot_dir / "histogramsZmumuHmutauh.root"
+    out_file = ROOT.TFile.Open(str(root_path), "RECREATE")
+    out_file.cd()
+    for hist in (n_muons, n_taus, z_mass, h_mass, h_collinear_mass, h_collinearGen_mass):
+        hist.Write()
+    out_file.Close()
+    
 
     print(f"Input events: {n_muons.GetEntries():.0f}")
     print(f"Opposite-sign dimuon candidates: {z_mass.GetEntries():.0f}")
@@ -134,3 +183,9 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+    '''canvas.Clear()
+        hist.SetLineColor(ROOT.kBlue + 1)
+        hist.SetLineWidth(3)
+        hist.Draw("HIST")
+        canvas.SaveAs(str(args.plot_dir / f"{hist.GetName()}.png"))'''
